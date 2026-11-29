@@ -1,0 +1,11 @@
+JARVIS PWA v1
+
+Esta é uma primeira versão independente do JARVIS.
+
+Para testar: hospede estes arquivos em HTTPS (ex.: GitHub Pages) e abra o site no Chrome Android. Em menu do Chrome, use Instalar app / Adicionar à tela inicial. O modo PWA e o Service Worker exigem HTTPS ou localhost.
+
+Os dados são salvos no localStorage deste navegador/origem. Use Configurações > Copiar backup para exportar e Restaurar para importar o JSON antigo. O backup do Claude Artifact não foi fornecido nesta etapa, então a versão começa sem seus dados pessoais.
+
+O chat continua sendo o interpretador de regras original (não é IA conectada). Fontes Google são externas; sem internet usa fontes de fallback.
+
+Teste de sintaxe JavaScript realizado; ainda precisa teste visual/interativo em Android real.
