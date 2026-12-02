@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="description" content="Assistente pessoal para organizar provas, trabalhos, tarefas e rotina."><link rel="manifest" href="manifest.json"><link rel="icon" href="icons/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icons/icon.svg"><title>JARVIS</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="description" content="Assistente pessoal para organizar provas, trabalhos, tarefas e rotina."><link rel="manifest" href="manifest.json"><link rel="icon" href="icons/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icons/icon.svg"><title>JARVIS</title><link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap"></noscript><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 
 <style>
 :root{
@@ -473,28 +473,35 @@ function parseActivity(text){
 }
 /*CORE-END*/
 
-/* ====== estado e armazenamento ====== */
-const LS='jarvis.estado.v1';
-const blank=()=>({v:1,updatedAt:0,profile:{name:'',onboarded:false},items:[],chat:[]});
+/* ====== estado e armazenamento (v1.1) ====== */
+const VERSION='1.1.0';
+const NS='jarvis.v11.',K_STATE=NS+'estado',K_BAK=NS+'estado.bak',K_ERR=NS+'erros',K_CORR=NS+'corrompido.',K_LEGACY='jarvis.estado.v1';
+const MAX_ITEMS=5000;
+const blank=()=>({v:1,updatedAt:0,epoch:uid(),profile:{name:'',onboarded:false},items:[],chat:[],deleted:{}});
 let S=blank();
-const UI={tFilter:'pend',tCat:'todas',aKind:'todos',calMonth:null,calSel:null,weekOff:0,typing:false,awaiting:null,sheet:false,stick:false,fromCard:null,qfocus:false};
+const UI0=()=>({tFilter:'pend',tCat:'todas',aKind:'todos',calMonth:null,calSel:null,weekOff:0,typing:false,awaiting:null,sheet:false,stick:false,fromCard:null,qfocus:false});
+const UI=UI0();
 let view='inicio';
-let store={mode:'local',at:null,msg:'',busy:false};
-let dirty=false,saveTimer=null;
+let store={mode:'init',at:null,msg:'',busy:false,persisted:null,source:'vazio',dropped:0,corrupt:false};
+let dirty=false,lastRaw=null,prevSig=new Map(),errLog=[],legacyInfo=null,sanDropped=0,gen=0,persistAsked=false;
 
 const str=(v,n)=>typeof v==='string'?v.slice(0,n):'';
 function sanitize(o){
-  if(!o||typeof o!=='object')return null;
-  const s=blank();
+  if(!o||typeof o!=='object'||Array.isArray(o))return null;
+  const s=blank();sanDropped=0;
   s.updatedAt=+o.updatedAt||0;
+  s.epoch=str(o.epoch,24)||s.epoch;
   if(o.profile&&typeof o.profile==='object'){s.profile.name=str(o.profile.name,40);s.profile.onboarded=!!o.profile.onboarded;}
-  (Array.isArray(o.items)?o.items:[]).slice(0,2000).forEach(i=>{
-    if(!i||typeof i!=='object')return;
-    const title=str(i.title,140).trim();if(!title)return;
+  const src=Array.isArray(o.items)?o.items:[];
+  if(src.length>MAX_ITEMS)sanDropped+=src.length-MAX_ITEMS;
+  src.slice(0,MAX_ITEMS).forEach(i=>{
+    if(!i||typeof i!=='object'){sanDropped++;return;}
+    const title=str(i.title,140).trim();if(!title){sanDropped++;return;}
     s.items.push({id:str(i.id,40)||uid(),kind:KIND[i.kind]?i.kind:'tarefa',title,subject:str(i.subject,80),category:str(i.category,30)||'Pessoal',
       priority:PRI[i.priority]?i.priority:'media',due:/^\d{4}-\d{2}-\d{2}$/.test(i.due||'')?i.due:null,time:/^\d{2}:\d{2}$/.test(i.time||'')?i.time:null,
-      notes:str(i.notes,600),done:!!i.done,doneAt:+i.doneAt||null,createdAt:+i.createdAt||0,demo:!!i.demo});
+      notes:str(i.notes,600),done:!!i.done,doneAt:+i.doneAt||null,createdAt:+i.createdAt||0,modAt:+i.modAt||+i.createdAt||0,demo:!!i.demo});
   });
+  if(o.deleted&&typeof o.deleted==='object'){let n=0;for(const k in o.deleted){if(n>=1000)break;const t=+o.deleted[k];if(k!=='__proto__'&&k.length<=40&&t>0){s.deleted[k]=t;n++;}}}
   (Array.isArray(o.chat)?o.chat:[]).slice(-60).forEach(m=>{
     if(!m||typeof m!=='object')return;
     const msg={id:str(m.id,40)||uid(),role:m.role==='user'?'user':'jarvis',text:str(m.text,1800),ts:+m.ts||0};
@@ -510,27 +517,146 @@ function sanitize(o){
   return s;
 }
 const hasData=s=>s.items.length>0||s.chat.length>0||!!s.profile.name||s.profile.onboarded;
-function loadLocal(){try{const r=localStorage.getItem(LS);if(r){const s=sanitize(JSON.parse(r));if(s)S=s;}}catch(e){}}
+function parseState(raw){if(!raw)return null;try{return sanitize(JSON.parse(raw));}catch(e){return null;}}
 function hm(ts){const d=new Date(ts);return pad(d.getHours())+':'+pad(d.getMinutes());}
 
+/* acesso ao localStorage: nunca lança; get devolve undefined se o navegador bloquear */
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return undefined;}}
+function lsSet(k,v){try{localStorage.setItem(k,v);return true;}catch(e){logErr('gravar',e,true);return false;}}
+function lsDel(k){try{localStorage.removeItem(k);return true;}catch(e){return false;}}
+function lsKeys(prefix){const r=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf(prefix)===0)r.push(k);}}catch(e){}return r;}
+
+/* registro de erros (fica no aparelho, vai até o "Apagar tudo") */
+function logErr(where,e,quiet){
+  const m=String((e&&e.message)||e||'erro').slice(0,160);
+  errLog.push({t:Date.now(),w:where,m});if(errLog.length>15)errLog.shift();
+  if(quiet!==true)try{localStorage.setItem(K_ERR,JSON.stringify(errLog));}catch(x){}
+}
+
+/* controle de mudanças: carimba itens alterados e registra apagados (base da mesclagem entre abas) */
+const sig=it=>JSON.stringify(Object.assign({},it,{modAt:0}));
+function snapSigs(){prevSig=new Map();S.items.forEach(i=>prevSig.set(i.id,sig(i)));}
+function track(){
+  const now=Date.now(),seen=new Set();
+  S.items.forEach(it=>{
+    seen.add(it.id);const sg=sig(it);
+    if(prevSig.get(it.id)!==sg){it.modAt=now;delete S.deleted[it.id];prevSig.set(it.id,sg);}
+  });
+  prevSig.forEach((v,id)=>{if(!seen.has(id)){S.deleted[id]=now;prevSig.delete(id);}});
+  const lim=now-60*864e5;for(const k in S.deleted){if(S.deleted[k]<lim)delete S.deleted[k];}
+  const ks=Object.keys(S.deleted);
+  if(ks.length>1000)ks.sort((a,b)=>S.deleted[a]-S.deleted[b]).slice(0,ks.length-1000).forEach(k=>delete S.deleted[k]);
+}
+/* junta o estado gravado por outra aba com o desta: por item vence a alteração mais recente */
+function mergeRemote(r){
+  if(r.epoch!==S.epoch){
+    if(r.updatedAt>=S.updatedAt){S=r;snapSigs();restoreAwaiting();return true;}
+    return false;
+  }
+  const loc=S,newer=r.updatedAt>loc.updatedAt?r:loc,older=newer===r?loc:r;
+  const del=Object.assign({},r.deleted);
+  for(const k in loc.deleted)if(!(del[k]>=loc.deleted[k]))del[k]=loc.deleted[k];
+  const byId=new Map();
+  r.items.concat(loc.items).forEach(it=>{const o=byId.get(it.id);if(!o||it.modAt>=o.modAt)byId.set(it.id,it);});
+  const items=[];byId.forEach(it=>{if(!(del[it.id]>=it.modAt))items.push(it);});
+  items.sort((a,b)=>(a.createdAt-b.createdAt)||(a.id<b.id?-1:1));
+  const cm=new Map();[older,newer].forEach(d=>d.chat.forEach(m=>cm.set(m.id,m)));
+  const chat=[...cm.values()].sort((a,b)=>(a.ts-b.ts)||(a.id<b.id?-1:1)).slice(-60);
+  S={v:1,updatedAt:Math.max(r.updatedAt,loc.updatedAt),epoch:loc.epoch,profile:Object.assign({},newer.profile),items,chat,deleted:del};
+  snapSigs();restoreAwaiting();return true;
+}
+function stashCorrupt(raw){
+  lsKeys(K_CORR).sort().slice(0,-1).forEach(lsDel);   // guarda no máximo 2 cópias
+  lsSet(K_CORR+Date.now(),raw);
+}
 function setStore(p){Object.assign(store,p);renderStatus();}
-function scheduleSave(){dirty=true;store.busy=true;renderStatus();clearTimeout(saveTimer);saveTimer=setTimeout(flush,300);}
-async function flush(){
-  if(!dirty)return;
-  dirty=false;
-  const snap=JSON.parse(JSON.stringify(S));
-  try{localStorage.setItem(LS,JSON.stringify(snap));setStore({mode:'local',at:Date.now(),msg:'',busy:false});}
-  catch(e){setStore({mode:'none',msg:'Não foi possível salvar neste navegador. Faça um backup.',busy:false});}
+function askPersist(){
+  if(persistAsked)return;persistAsked=true;
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().then(g=>{store.persisted=!!g;},()=>{});}catch(e){}
+}
+function checkPersisted(){
+  try{if(navigator.storage&&navigator.storage.persisted)navigator.storage.persisted().then(g=>{store.persisted=!!g;},()=>{});}catch(e){}
+}
+function detectLegacy(){
+  legacyInfo=null;
+  const lg=lsGet(K_LEGACY);if(!lg)return;
+  const ls=parseState(lg);if(ls&&hasData(ls))legacyInfo={n:ls.items.length,raw:lg};
+}
+function loadLocal(){
+  const raw=lsGet(K_STATE);
+  errLog=[];try{const e=JSON.parse(lsGet(K_ERR)||'[]');if(Array.isArray(e))errLog=e.slice(-15);}catch(x){}
+  if(raw===undefined){setStore({mode:'none',msg:'O navegador bloqueou o armazenamento deste site.'});return;}
+  let s=parseState(raw);
+  if(s){store.source='principal';store.dropped=sanDropped;}
+  else{
+    if(raw){stashCorrupt(raw);store.corrupt=true;}
+    const b=lsGet(K_BAK),bs=b?parseState(b):null;
+    if(bs&&(raw||hasData(bs))){s=bs;store.source='copia';store.dropped=sanDropped;}
+  }
+  if(s)S=s;
+  lastRaw=store.source==='principal'?raw:null;
+  if(store.source==='copia')dirty=true;          // regrava o principal a partir da cópia
+  snapSigs();
+  store.mode='local';
+  if(!hasData(S))detectLegacy();
+  if(dirty)save();
+  checkPersisted();
+}
+/* gravação síncrona e conferida: escreve, lê de volta e compara; mantém a geração anterior como cópia */
+function save(){
+  if(!dirty)return true;
+  const cur=lsGet(K_STATE);
+  if(cur===undefined){setStore({mode:'none',msg:'O navegador bloqueou o armazenamento deste site. Faça um backup agora.'});return false;}
+  let curOk=cur===lastRaw;
+  if(cur&&cur!==lastRaw){
+    const o=parseState(cur);
+    if(o){mergeRemote(o);curOk=true;}else stashCorrupt(cur);
+  }
+  const raw=JSON.stringify(S);
+  const keepBak=!!cur&&curOk&&cur!==raw;
+  if(keepBak)lsSet(K_BAK,cur);                    // sem espaço para a cópia? segue sem ela
+  let ok=lsSet(K_STATE,raw);
+  if(!ok&&keepBak){lsDel(K_BAK);ok=lsSet(K_STATE,raw);}
+  if(ok&&lsGet(K_STATE)!==raw)ok=false;
+  if(ok){lastRaw=raw;dirty=false;setStore({mode:'local',at:Date.now(),msg:''});askPersist();}
+  else setStore({mode:'none',msg:'Não foi possível gravar neste navegador (sem espaço ou bloqueado). Faça um backup agora.'});
+  return ok;
 }
 function commit(){
+  track();
   S.updatedAt=Math.max(Date.now(),S.updatedAt+1);
-  render();scheduleSave();
+  dirty=true;save();            // grava primeiro; se a tela falhar ao desenhar, o dado já está salvo
+  render();
+}
+function resetUI(){Object.assign(UI,UI0());gen++;}
+function adoptBlank(){S=blank();lastRaw=null;dirty=false;snapSigs();resetUI();view='inicio';try{if(location.hash)history.replaceState(null,'',location.pathname+location.search);}catch(e){}render();}
+function restoreAwaiting(){
+  UI.awaiting=null;const m=activeCard();if(!m)return;const d=m.card.draft;
+  if(ACAD.includes(d.kind)&&!d.subject)UI.awaiting={mid:m.id,field:'subject'};else if(!d.due)UI.awaiting={mid:m.id,field:'due'};
+}
+/* apaga todas as chaves do app; devolve quantas sobraram */
+function wipeAll(alsoLegacy){
+  dirty=false;
+  const keys=lsKeys(NS);keys.forEach(lsDel);
+  if(alsoLegacy)lsDel(K_LEGACY);
+  try{sessionStorage.clear();}catch(e){}
+  const left=lsKeys(NS).length+(alsoLegacy&&lsGet(K_LEGACY)?1:0);
+  S=blank();lastRaw=null;snapSigs();resetUI();errLog=[];
+  store.source='vazio';store.corrupt=false;store.dropped=0;
+  detectLegacy();
+  return {removed:keys.length,left};
+}
+function onResume(){
+  if(dirty)save();
+  const cur=lsGet(K_STATE);
+  if(cur===null&&lastRaw){adoptBlank();toast('Os dados deste site foram apagados em outro lugar.');return;}
+  if(cur&&cur!==lastRaw){const o=parseState(cur);if(o&&mergeRemote(o))lastRaw=cur;}
+  render();
 }
 function renderStatus(){
   const p=document.getElementById('pill'),t=document.getElementById('pill-t');
   if(!p)return;
-  let s=store.mode,txt={init:'Inicializando',cloud:'Nuvem',local:'Neste aparelho',none:'Sem gravação'}[store.mode]||'';
-  if(store.busy){s='busy';txt='Salvando';}
+  let s=store.mode,txt={init:'Inicializando',local:'Neste aparelho',none:'Sem gravação'}[store.mode]||'';
   p.dataset.s=s;t.textContent=txt;
 }
 
@@ -785,10 +911,12 @@ function say(role,text,extra){
 function sendUser(text){
   text=String(text||'').trim().slice(0,500);if(!text)return;
   say('user',text);UI.typing=true;UI.stick=true;commit();
+  const g=gen;
   setTimeout(()=>{
-    try{respond(text);}catch(e){say('jarvis','Tive um problema ao interpretar isso. Pode reformular?');}
+    if(g!==gen)return;                         // dados apagados/restaurados no intervalo: descarta a resposta
+    try{respond(text);}catch(e){logErr('chat',e);say('jarvis','Tive um problema ao interpretar isso. Pode reformular?');}
     UI.typing=false;UI.stick=true;commit();
-  },450);
+  },200);
 }
 function proposeDraft(draft,lead){
   S.chat.forEach(m=>{if(m.card&&m.card.status==='pending')m.card.status='replaced';});
@@ -916,7 +1044,6 @@ function closeSheet(){
   const sc=document.getElementById('scrim'),sh=document.getElementById('sheet');
   sc.classList.remove('on');sh.classList.remove('on');UI.sheet=false;UI.fromCard=null;
   setTimeout(()=>{if(!UI.sheet){sc.hidden=true;sh.hidden=true;sh.innerHTML='';}},240);
-  applyPendingRemote();
 }
 function openForm(id,preset){
   const it=id?S.items.find(x=>x.id===id):null;
@@ -963,16 +1090,32 @@ function saveForm(form){
     closeSheet();commit();toast('Item adicionado');
   }
 }
+function fmtKiB(n){return n>=1048576?(n/1048576).toFixed(1)+' MiB':Math.max(1,Math.round(n/1024))+' KiB';}
 function storageText(){
-  if(store.mode==='local')return 'Seus dados estão salvos neste aparelho (armazenamento local). '+(store.msg||'')+' Eles podem se perder se os dados do site forem limpos, e não aparecem em outro aparelho. Use o backup abaixo como segurança.';
-  if(store.mode==='none')return 'Não foi possível gravar em nenhum lugar. O que você registrar vale só até fechar esta página. Copie um backup agora.';
-  return 'Conectando ao armazenamento…';
+  if(store.mode==='none')return 'Não foi possível gravar neste navegador. O que você registrar vale só até fechar esta página. Copie um backup agora. '+(store.msg||'');
+  if(store.mode!=='local')return 'Conectando ao armazenamento…';
+  return 'Seus dados são gravados neste aparelho a cada alteração, e cada gravação é conferida e mantém uma cópia interna da versão anterior. '
+   +(store.persisted===true?'O navegador marcou este armazenamento como persistente.':store.persisted===false?'O navegador não marcou o armazenamento como persistente: ele pode apagar os dados do site se faltar espaço. Guarde backups.':'')
+   +' Os dados não aparecem em outro aparelho.';
+}
+function diagLines(){
+  const raw=lsGet(K_STATE),L=[];
+  L.push('Versão: '+VERSION);
+  L.push('Endereço: '+location.origin+location.pathname);
+  L.push('Gravação: '+(store.mode==='local'?'conferida'+(store.at?' às '+hm(store.at):''):store.mode==='none'?'FALHOU':'iniciando'));
+  L.push('Itens: '+S.items.length+' · mensagens: '+S.chat.length+' · tamanho: '+fmtKiB(raw?raw.length:0));
+  L.push('Cópia interna: '+(lsGet(K_BAK)?'sim':'não'));
+  L.push('Persistência do navegador: '+(store.persisted===true?'sim':store.persisted===false?'não':'indisponível'));
+  L.push('Último carregamento: '+({principal:'dados principais',copia:'RECUPERADO da cópia interna',vazio:'sem dados salvos'}[store.source]||store.source)+(store.corrupt?' (o arquivo principal estava corrompido; foi guardada uma cópia dele)':''));
+  if(store.dropped)L.push('Itens ignorados por estarem inválidos: '+store.dropped);
+  errLog.slice(-5).forEach(e=>L.push('Erro '+hm(e.t)+' '+e.w+': '+e.m));
+  return L;
 }
 function openSettings(){
   const demo=S.items.some(i=>i.demo);
   openSheet('<div class="sheet-h"><h3>Configurações</h3><button class="iconbtn" data-act="sheetClose" aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button></div>'
    +'<form class="form" data-form="name" autocomplete="off"><div class="field"><label for="s-name">Seu nome</label><div class="qa" style="margin:0"><input type="text" id="s-name" maxlength="40" value="'+esc(S.profile.name)+'" placeholder="Como devo chamar você?"><button class="btn pri" type="submit">Salvar</button></div></div></form>'
-   +'<h4>Armazenamento</h4><p>'+esc(storageText())+'</p>'
+   +'<h4>Armazenamento</h4><p>'+esc(storageText())+'</p><p class="muted" style="font-size:12.5px;line-height:1.6">'+diagLines().map(esc).join('<br>')+'</p><div class="btns"><button class="btn ghost" data-act="copyDiag">Copiar diagnóstico</button>'+(legacyInfo?'<button class="btn" data-act="importLegacy">Importar da v1 ('+legacyInfo.n+' '+plural(legacyInfo.n,'item','itens')+')</button>':'')+'</div>'
    +'<h4>Backup</h4><p>Copie seus dados como texto para guardar ou levar a outro aparelho.</p>'
    +'<div class="btns"><button class="btn ghost" data-act="copyBackup">Copiar backup</button></div>'
    +'<div class="field" style="margin-top:12px"><label for="bk">Restaurar de um backup</label><textarea id="bk" class="backup" placeholder="Cole aqui o texto do backup"></textarea></div>'
@@ -980,9 +1123,9 @@ function openSettings(){
    +'<div class="btns" style="margin-top:8px"><button class="btn" data-act="restore" data-confirm="Confirmar: substituir meus dados">Restaurar</button></div>'
    +'<h4>Exemplos e conversa</h4>'
    +'<div class="btns">'+(demo?'<button class="btn" data-act="rmDemo">Remover exemplos</button>':'<button class="btn" data-act="addDemo">Carregar exemplos</button>')+'<button class="btn" data-act="clearChat">Limpar conversa</button></div>'
-   +'<h4>Zona de risco</h4><p>Apaga tarefas, agenda e conversa, na nuvem e neste navegador.</p>'
-   +'<div class="btns"><button class="btn danger" data-act="wipe" data-confirm="Confirmar: apagar tudo">Apagar todos os dados</button></div>'
-   +'<h4>Sobre</h4><p>O JARVIS só altera os dados deste app e sempre pede confirmação antes de registrar algo. Ele não envia mensagens nem acessa outros aplicativos. Ainda não há notificações ou alarmes fora desta tela.</p>');
+   +'<h4>Zona de risco</h4><p>Apaga tarefas, agenda, conversa, cópias internas e registros do JARVIS neste aparelho. Os dados da v1, se existirem, só são apagados pelo segundo botão.</p>'
+   +'<div class="btns"><button class="btn danger" data-act="wipe" data-confirm="Confirmar: apagar tudo">Apagar todos os dados</button>'+(lsGet(K_LEGACY)?'<button class="btn danger" data-act="wipeV1" data-confirm="Confirmar: apagar a v1">Apagar também a v1</button>':'')+'</div>'
+   +'<h4>Sobre</h4><p>O JARVIS só altera os dados deste app e sempre pede confirmação antes de registrar algo. Ele não envia mensagens nem acessa outros aplicativos. Ainda não há notificações ou alarmes fora desta tela. Versão '+VERSION+'.</p>');
 }
 function demoItems(){
   const t=today(),td=fromISO(t);
@@ -1062,21 +1205,40 @@ const ACT={
     const ta=document.getElementById('bk'),er=document.getElementById('bk-err');
     let s=null;try{s=sanitize(JSON.parse(ta.value));}catch(e){}
     if(!s||(!s.items.length&&!s.profile.name&&!s.chat.length)){er.textContent='Texto de backup inválido ou vazio.';return;}
-    S=s;S.updatedAt=Date.now();closeSheet();commit();toast('Dados restaurados');
+    S=s;S.epoch=uid();S.deleted={};S.updatedAt=Date.now();snapSigs();resetUI();restoreAwaiting();closeSheet();commit();toast('Dados restaurados');
   },
   addDemo(){demoItems().forEach(d=>addItem(Object.assign(d,{demo:true})));closeSheet();commit();toast('Exemplos carregados');},
   rmDemo(){S.items=S.items.filter(i=>!i.demo);closeSheet();commit();toast('Exemplos removidos');},
-  clearChat(){S.chat=[];UI.awaiting=null;closeSheet();commit();toast('Conversa limpa');},
-  wipe(){S=blank();S.updatedAt=Date.now();UI.awaiting=null;closeSheet();commit();toast('Todos os dados foram apagados');}
+  clearChat(){S.chat=[];UI.awaiting=null;UI.typing=false;gen++;closeSheet();commit();toast('Conversa limpa');},
+  wipe(){doWipe(false);},
+  wipeV1(){doWipe(true);},
+  importLegacy(){
+    const s=legacyInfo&&parseState(legacyInfo.raw);
+    if(!s){toast('Não encontrei dados da v1 para importar.');return;}
+    S=s;S.epoch=uid();S.deleted={};S.updatedAt=Date.now();snapSigs();resetUI();restoreAwaiting();legacyInfo=null;closeSheet();commit();toast('Dados da v1 importados (a v1 continua intacta)');
+  },
+  copyDiag(el){
+    const txt=diagLines().join('\n');
+    const fallback=()=>{const ta=document.getElementById('bk');if(ta){ta.value=txt;ta.focus();ta.select();}el.textContent='Selecione e copie o texto abaixo';};
+    try{navigator.clipboard.writeText(txt).then(()=>{el.textContent='Diagnóstico copiado';},fallback);}catch(e){fallback();}
+  }
 };
+function doWipe(alsoLegacy){
+  const r=wipeAll(alsoLegacy);
+  closeSheet();view='inicio';
+  try{if(location.hash)history.replaceState(null,'',location.pathname+location.search);}catch(e){}
+  render();window.scrollTo(0,0);
+  toast(r.left?'Não consegui apagar tudo ('+r.left+' registros restaram). Tente de novo.':'Todos os dados foram apagados');
+}
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');if(!el)return;
   if(el.dataset.confirm&&!el.dataset.armed){
     el.dataset.armed='1';el.dataset.orig=el.textContent;el.textContent=el.dataset.confirm;el.classList.add('armed');
-    setTimeout(()=>{if(el.isConnected&&el.dataset.armed){delete el.dataset.armed;el.textContent=el.dataset.orig;el.classList.remove('armed');}},4000);
+    setTimeout(()=>{if(el.isConnected&&el.dataset.armed){delete el.dataset.armed;el.textContent=el.dataset.orig;el.classList.remove('armed');}},6000);
     return;
   }
-  const fn=ACT[el.dataset.act];if(fn)fn(el,e);
+  const fn=ACT[el.dataset.act];
+  if(fn)try{fn(el,e);}catch(err){logErr('ação '+el.dataset.act,err);try{save();}catch(x){}toast('Não consegui concluir essa ação. Seus dados continuam salvos.');}
 });
 document.addEventListener('submit',e=>{
   const f=e.target.closest('form');if(!f)return;e.preventDefault();
@@ -1113,10 +1275,26 @@ if(window.visualViewport){
 }
 
 /* ====== início ====== */
-loadLocal();
+loadLocal();restoreAwaiting();
 try{const h=location.hash.slice(1);if(ORDER.includes(h))view=h;}catch(e){}
-if(!store.at&&hasData(S))store.mode='local';
 render();
+if(store.source==='copia')toast('O arquivo principal estava ilegível. Recuperei seus dados da cópia interna.');
+else if(store.dropped)toast(store.dropped+' item(ns) inválido(s) foram ignorados ao carregar.');
+/* ciclo de vida: grava ao sair da tela e ao voltar relê o armazenamento (outra aba, virada do dia) */
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(dirty)save();}else onResume();});
+window.addEventListener('pagehide',()=>{if(dirty)save();});
+window.addEventListener('freeze',()=>{if(dirty)save();});
+window.addEventListener('pageshow',e=>{if(e.persisted)onResume();});
+window.addEventListener('storage',e=>{
+  if(e.storageArea&&e.storageArea!==localStorage)return;
+  if(e.key!==null&&e.key!==K_STATE)return;
+  if(e.key===null||e.newValue===null){adoptBlank();return;}      // apagado ou limpo em outra aba
+  const o=parseState(e.newValue);if(!o)return;
+  if(mergeRemote(o)){lastRaw=e.newValue;render();}
+  else{dirty=true;save();}                                          // este estado é mais novo: reafirma
+});
+window.addEventListener('error',e=>{logErr('js',e&&e.error?e.error:(e&&e.message));});
+window.addEventListener('unhandledrejection',e=>{logErr('promessa',e&&e.reason);});
 })();
 </script>
 
